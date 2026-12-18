@@ -20,25 +20,85 @@ function clean(value: unknown): Handoff[] {
   )
 }
 
-async function refresh($: EngineInterface) {
-  const stored = clean(await $.store.get(KEY))
+// The shared store: an artifact's database on the person's claude.ai account,
+// which every session of theirs reaches, cloud ones included, through the
+// claude-artifacts MCP server. The mod's local store is the fallback.
+const SERVER = 'claude-artifacts'
+const SLUG = 'ea7ce946-f825-4307-9d2d-200f61dea3ec'
+const COLLECTION = 'handoffs'
+
+type Doc = { id: string; version: number; data: Handoff }
+
+function texts(content: readonly { type: string; text?: string }[]): string[] {
+  return content.flatMap(b => (b.type === 'text' && typeof b.text === 'string' ? [b.text] : []))
+}
+
+async function remoteDocs($: EngineInterface): Promise<Doc[]> {
+  const r = await $.mcp.call(SERVER, 'db_list', { slug: SLUG, collection: COLLECTION, limit: 100 })
+  if (r.isError) throw new Error(texts(r.content).join(' ').slice(0, 200) || 'db_list failed')
+  const docs: Doc[] = []
+  for (const line of texts(r.content).join('\n').split('\n')) {
+    const t = line.trim()
+    if (!t.startsWith('{"data"')) continue
+    try {
+      const o = JSON.parse(t)
+      if (typeof o.id === 'string' && typeof o.version === 'number' && clean([o.data]).length) {
+        docs.push({ id: o.id, version: o.version, data: { ...o.data, id: o.id } })
+      }
+    } catch {
+      // not a document line
+    }
+  }
+  return docs.sort((a, b) => b.data.at - a.data.at)
+}
+
+async function write($: EngineInterface, ops: Record<string, unknown>[]) {
+  const r = await $.mcp.call(SERVER, 'db_write', { slug: SLUG, ops })
+  if (r.isError) throw new Error(texts(r.content).join(' ').slice(0, 200) || 'db_write failed')
+}
+
+async function show($: EngineInterface, items: Handoff[]) {
   const current = await read($, list)
-  if (stored.map(x => x.id).join() !== current.map(x => x.id).join()) {
-    await update($, list, () => stored)
+  if (items.map(x => x.id).join() !== current.map(x => x.id).join()) {
+    await update($, list, () => items)
   }
 }
 
-async function save($: EngineInterface, handoff: Handoff) {
+// Reads the shared list; where the cloud store cannot be reached, the local one.
+async function refresh($: EngineInterface) {
+  try {
+    await show($, (await remoteDocs($)).slice(0, KEEP).map(d => d.data))
+  } catch {
+    await show($, clean(await $.store.get(KEY)))
+  }
+}
+
+async function saveLocal($: EngineInterface, handoff: Handoff) {
   for (let tries = 0; tries < 5; tries++) {
     const held = await $.store.get(KEY, { isVersioned: true })
     const next = [handoff, ...clean(held.value)].slice(0, KEEP)
     const { isSet } = await $.store.set(KEY, next, { ifVersion: held.version })
-    if (isSet) {
-      await update($, list, () => next)
-      return
-    }
+    if (isSet) return next
   }
   throw new Error('the handoff store stayed busy')
+}
+
+// Saves to the cloud store and trims it to the newest KEEP; answers where it went.
+async function save($: EngineInterface, handoff: Handoff): Promise<'cloud' | 'local'> {
+  try {
+    const { id, ...data } = handoff
+    await write($, [{ op: 'set', path: `${COLLECTION}/${id}`, data }])
+    const docs = await remoteDocs($)
+    // One write at a time: the database rate-limits its ops.
+    for (const old of docs.slice(KEEP)) {
+      await write($, [{ op: 'delete', path: `${COLLECTION}/${old.id}`, ifVersion: old.version }]).catch(() => {})
+    }
+    await show($, docs.slice(0, KEEP).map(d => d.data))
+    return 'cloud'
+  } catch {
+    await show($, await saveLocal($, handoff))
+    return 'local'
+  }
 }
 
 function asPrompt(item: Handoff): string {
@@ -102,8 +162,8 @@ export const register: Register = on => {
     await update($, mine, () => id)
     await refresh($)
     void $.ui.open({ id: PANE, title: 'Handoff' })
-    // The store has no change event across sessions: look again every few seconds.
-    $.clock.every(5000, () => refresh($))
+    // The shared store sends no change event: look again every 30 seconds.
+    $.clock.every(30_000, () => refresh($))
 
     return next(e)
   })
@@ -135,8 +195,12 @@ export const register: Register = on => {
         cwd,
         ...body,
       }
-      await save($, handoff)
-      const lines = [`Handoff saved: ${handoff.doing}`]
+      const where = await save($, handoff)
+      const lines = [
+        where === 'cloud'
+          ? `Handoff saved: ${handoff.doing}`
+          : `Handoff saved in this session only (the cloud store could not be reached): ${handoff.doing}`,
+      ]
       if (handoff.next.length) lines.push(...handoff.next.map(s => `  next: ${s}`))
       if (handoff.files.length) lines.push(`  files: ${handoff.files.join(', ')}`)
       return { text: lines.join('\n') }
@@ -161,6 +225,7 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column">
           <Text dimColor>No handoffs yet. Run /handoff in a session to save one.</Text>
+          <Button key="refresh" label="Refresh" onPress={() => refresh($)} />
         </Box>
       )
     }
@@ -174,6 +239,7 @@ export const register: Register = on => {
           <Text bold>Latest</Text>
           <Text dimColor>{from(latest)}</Text>
           <Box flexGrow={1} />
+          <Button key="refresh" label="Refresh" onPress={() => refresh($)} />
           <Button key="load-0" label="Load" onPress={load(latest)} />
         </Box>
         <Text>{latest.doing}</Text>

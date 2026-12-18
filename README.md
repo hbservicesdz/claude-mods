@@ -4,11 +4,13 @@ Two Claude Code mods.
 
 ## handoff
 
-Hand work from one Claude Code session to another on the same computer.
+Hand work from one Claude Code session to another, cloud sessions and the phone app included.
 
 - `/handoff` writes a short summary of what you are doing, the next steps and the files involved, and saves it. Add a note to steer it: `/handoff focus on the login part`.
 - The **Handoff** pane, in every session, shows the latest handoff. **Load** puts it in the prompt box, ready to send. The 5 newest handoffs are kept, newest first.
 - `/handoffs` reopens the pane.
+- Handoffs are kept in the database of a private claude.ai artifact (the **Handoffs** page), reached through the `claude-artifacts` connector, so every session on your account sees them. The page lists them too, with a Copy button. Where that connector cannot be reached, a handoff is kept in the session alone and `/handoff` says so.
+- The artifact's id is `SLUG` in `plugins/handoff/hooks/register.tsx`: someone else who installs this mod needs their own Handoffs page and their own id there.
 
 ## quick
 

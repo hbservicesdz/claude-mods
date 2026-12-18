@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Handoffs</title>
+<meta name="claude:search" content="A private list of work handoffs saved by the /handoff command in Claude Code sessions. Each card shows what was being done, the next steps and the files involved, newest first, with a Copy button to paste it into another session. A plain board of notes on a steel-grey panel.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--card:light-dark(#fff,#20252a);--ink:light-dark(#0b0d0f,#f2f4f6);--dim:light-dark(#4d5660,#9aa4ae);--accent:#e8251a;--line:light-dark(#b9c1c8,#2e353c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+main{max-width:760px;margin:0 auto;padding:24px 16px 48px}
+h1{font:600 40px/1.05 "Inter Tight",Inter,sans-serif;margin:8px 0 4px}
+.sub{color:var(--dim);margin:0 0 24px}
+article{background:var(--card);border-radius:14px;padding:18px 18px 14px;margin-bottom:14px}
+article.latest{border-inline-start:6px solid var(--accent)}
+.top{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+.when{color:var(--dim);font-size:14px}
+.doing{font-size:18px;font-weight:500;margin:8px 0}
+h3{font-size:14px;color:var(--dim);font-weight:500;margin:12px 0 4px}
+ol,ul{margin:0;padding-inline-start:22px}
+li{margin:2px 0}
+code{overflow-wrap:anywhere;font-size:14px}
+button{font:500 15px Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:10px;border:0;background:var(--ink);color:var(--card);cursor:pointer}
+button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.empty,.err{color:var(--dim)}
+</style>
+</head>
+<body>
+<main>
+<h1>Handoffs</h1>
+<p class="sub">آخر 5 handoffs تاع <code>/handoff</code>، الجديد هو الأول. Copy وألصقو في session أخرى.</p>
+<div id="list"><p class="empty">راهو يحمّل…</p></div>
+</main>
+<script>
+{
+const list = document.getElementById('list')
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const arr = v => Array.isArray(v) ? v.filter(x => typeof x === 'string') : []
+const ago = ms => { const m = Math.round(ms / 60000); if (m < 1) return 'دروك'; if (m < 60) return `${m} دقيقة`; const h = Math.round(m / 60); if (h < 48) return `${h} ساعة`; return `${Math.round(h / 24)} يوم` }
+const asPrompt = h => {
+  const l = [`Picking up work handed off from another session (${new Date(h.at).toLocaleString()}, ${h.cwd || ''}).`, '', `What was being done: ${h.doing}`]
+  const next = arr(h.next), files = arr(h.files)
+  if (next.length) l.push('', 'Next steps:', ...next.map((s, i) => `${i + 1}. ${s}`))
+  if (files.length) l.push('', 'Files involved:', ...files.map(f => `- ${f}`))
+  l.push('', 'Read the files above, then continue with the next steps.')
+  return l.join('\n')
+}
+let rows = []
+const draw = () => {
+  if (!rows.length) { list.innerHTML = '<p class="empty">ما كاين حتى handoff. اكتب /handoff في session.</p>'; return }
+  list.innerHTML = rows.map((h, i) => `
+    <article class="${i ? '' : 'latest'}">
+      <div class="top"><span class="when">قبل ${esc(ago(Date.now() - h.at))} · <code>${esc(h.cwd)}</code></span>
+      <button data-i="${i}">Copy</button></div>
+      <p class="doing">${esc(h.doing)}</p>
+      ${arr(h.next).length ? `<h3>الخطوات الجاية</h3><ol>${arr(h.next).map(s => `<li>${esc(s)}</li>`).join('')}</ol>` : ''}
+      ${arr(h.files).length ? `<h3>الـ fichiers</h3><ul>${arr(h.files).map(f => `<li><code>${esc(f)}</code></li>`).join('')}</ul>` : ''}
+    </article>`).join('')
+}
+list.addEventListener('click', async e => {
+  const b = e.target.closest('button[data-i]'); if (!b) return
+  try { await navigator.clipboard.writeText(asPrompt(rows[+b.dataset.i])); b.textContent = 'تنسخ ✓' } catch { b.textContent = 'ما تنسخش' }
+  setTimeout(() => { b.textContent = 'Copy' }, 1500)
+})
+const timer = setTimeout(() => { if (list.querySelector('.empty')?.textContent === 'راهو يحمّل…') list.innerHTML = '<p class="err">ما قدرتش نقرا الـ handoffs. عاود افتح الصفحة.</p>' }, 10000)
+claude.use('db').then(db => {
+  if (!db) { clearTimeout(timer); list.innerHTML = '<p class="err">الـ base de données ما راهيش متوفرة هنا.</p>'; return }
+  db.collection('handoffs').orderBy('at', 'desc').limit(5).onSnapshot(snap => {
+    clearTimeout(timer)
+    rows = snap.docs.map(d => d.data()).filter(h => h && typeof h.doing === 'string')
+    draw()
+  }, () => { clearTimeout(timer); list.innerHTML = '<p class="err">ما قدرتش نقرا الـ handoffs.</p>' })
+})
+}
+</script>
+</body>
+</html>
