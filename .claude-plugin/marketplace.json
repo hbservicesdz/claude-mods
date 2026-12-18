@@ -1,0 +1,8 @@
+{
+  "name": "claude-mods",
+  "owner": { "name": "hbservicesdz" },
+  "plugins": [
+    { "name": "handoff", "source": "./plugins/handoff", "description": "Hand work between Claude Code sessions: /handoff saves a summary, a pane in other sessions loads it" },
+    { "name": "quick", "source": "./plugins/quick", "description": "/quick <question>: a one-off answer from the smallest model, without starting a turn" }
+  ]
+}

@@ -1,0 +1,1 @@
+{ "name": "handoff", "version": "0.1.0", "description": "Hand work between Claude Code sessions: /handoff saves a summary, a pane in other sessions loads it", "types": "./types/index.d.ts" }
